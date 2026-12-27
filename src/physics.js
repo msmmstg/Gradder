@@ -42,11 +42,25 @@ export function createWorld() {
   return world;
 }
 
-const SUBSTEPS = 8, MAX_V = 30, MAX_W = 30;
+const MAX_V = 30, MAX_W = 30;
+// Quality tiers by awake-body count: [max awake bodies, substeps, solver iterations].
+// Sleeping ragdolls are nearly free, so only a crowd of active ones needs the cheaper settings.
+const TIERS = [[60, 8, 20], [200, 4, 12], [Infinity, 2, 8]];
+
+export const HUMAN_RADIUS = 1.1;
+export const humanCenter = (h, out) => {
+  const p = h.bodies.pelvis.position;
+  out.x = p.x; out.y = p.y; out.z = p.z;
+  return out;
+};
 // Fixed substeps per 1/60 frame, clamping speeds so grabs/blasts can't launch bodies into orbit.
 export function stepWorld(world, dt = 1 / 60) {
-  for (let i = 0; i < SUBSTEPS; i++) {
-    world.step(dt / SUBSTEPS, dt / SUBSTEPS, 1);
+  let awake = 0;
+  for (const b of world.bodies) if (b.mass !== 0 && b.sleepState !== CANNON.Body.SLEEPING) awake++;
+  const [, substeps, iterations] = TIERS.find(([max]) => awake <= max);
+  world.solver.iterations = iterations;
+  for (let i = 0; i < substeps; i++) {
+    world.step(dt / substeps, dt / substeps, 1);
     for (const b of world.bodies) {
       if (b.mass === 0 || b.type === CANNON.Body.KINEMATIC) continue;
       if (b.velocity.length() > MAX_V) b.velocity.scale(MAX_V / b.velocity.length(), b.velocity);
