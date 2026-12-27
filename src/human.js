@@ -26,14 +26,21 @@ const DETAIL = { head: 12, torso: 12 }; // icosphere subdivisions, 8 elsewhere
 const S = (center, radius, strength) => ({ type: 'smooth', center, radius, strength });
 const base = (n) => (n === 'torso' ? [S([0, 0.05, 0], 0.4, 0.4)] : n === 'pelvis' ? [S([0, 0, 0], 0.3, 0.4)] : []);
 
+const geos = {};
+function partGeometry(name, he, i) {
+  if (geos[name]) return geos[name];
+  const geo = roughIn(clay([1, 1, 1], DETAIL[name] ?? 8), SHAPE[name.replace(/[LR]$/, '')]);
+  sculpt(geo, [...base(name), ...(detailBrushes(name) || []), ...(name === 'head' ? [S([0, 0, 0], 0.3, 0.35)] : [])]);
+  lumpy(geo, 0.0015, 10, i + 1);
+  finish(geo, he);
+  return (geos[name] = geo);
+}
+
+// Geometry and materials are shared by every human; never dispose them per human.
 export function buildHumanMeshes() {
   const meshes = {};
   PARTS.forEach(([name, , he], i) => {
-    const geo = roughIn(clay([1, 1, 1], DETAIL[name] ?? 8), SHAPE[name.replace(/[LR]$/, '')]);
-    sculpt(geo, [...base(name), ...(detailBrushes(name) || []), ...(name === 'head' ? [S([0, 0, 0], 0.3, 0.35)] : [])]);
-    lumpy(geo, 0.0015, 10, i + 1);
-    finish(geo, he);
-    const m = new THREE.Mesh(geo, mats[matFor(name)]);
+    const m = new THREE.Mesh(partGeometry(name, he, i), mats[matFor(name)]);
     m.castShadow = m.receiveShadow = true;
     m.userData.part = name;
     meshes[name] = m;
