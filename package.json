@@ -2,7 +2,7 @@
   "name": "ragdoll",
   "private": true,
   "type": "module",
-  "scripts": { "dev": "vite --host", "build": "vite build", "test": "node src/physics.test.mjs" },
+  "scripts": { "dev": "vite --host", "build": "vite build", "test": "node src/physics.test.mjs && node src/grab.test.mjs" },
   "dependencies": { "cannon-es": "^0.20.0", "three": "^0.170.0" },
   "devDependencies": { "vite": "^6.0.0" }
 }

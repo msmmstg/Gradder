@@ -4,6 +4,8 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { createWorld, spawnHuman, stepWorld, isLost } from './physics.js';
 import { buildHumanMeshes } from './human.js';
 import { pbrMaterial } from './textures.js';
+import { setupDrag } from './drag.js';
+import './ui.css';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(innerWidth, innerHeight);
@@ -35,12 +37,13 @@ floor.rotation.x = -Math.PI / 2;
 floor.receiveShadow = true;
 scene.add(floor);
 
-let world, humans;
+let world, humans, gravity = -9.82, slowmo = false;
 const pickable = [];
 function reset() {
   for (const h of humans ?? []) for (const m of Object.values(h.meshes)) scene.remove(m);
   pickable.length = 0;
   world = createWorld();
+  world.gravity.y = gravity;
   humans = [];
   spawn();
 }
@@ -50,60 +53,46 @@ function spawn() {
   for (const [n, m] of Object.entries(h.meshes)) { m.userData.body = h.bodies[n]; scene.add(m); pickable.push(m); }
   humans.push(h);
 }
-document.getElementById('spawn').onclick = spawn;
-document.getElementById('reset').onclick = reset;
-document.getElementById('blast').onclick = () => {
+
+const $ = (id) => document.getElementById(id);
+$('spawn').onclick = spawn;
+$('reset').onclick = reset;
+$('blast').onclick = blast;
+function blast() {
   for (const h of humans) for (const b of Object.values(h.bodies)) {
     const d = new CANNON.Vec3(b.position.x + Math.random() - 0.5, Math.abs(b.position.y) + 1, b.position.z + Math.random() - 0.5);
     d.normalize();
     b.applyImpulse(d.scale(15));
   }
-};
+}
+addEventListener('keydown', (e) => {
+  if (e.target.closest?.('input,button')) return;
+  ({ s: spawn, b: blast, r: reset })[e.key.toLowerCase()]?.();
+});
+$('gravity').oninput = (e) => { gravity = +e.target.value; world.gravity.y = gravity; };
+$('slowmo').onchange = (e) => { slowmo = e.target.checked; };
 reset();
 
-// Mouse grab: a massless kinematic anchor dragged on a camera-facing plane, joined by a point constraint.
-const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), plane = new THREE.Plane();
-const anchor = new CANNON.Body({ mass: 0, type: CANNON.Body.KINEMATIC });
-let grab = null;
-const setNdc = (e) => ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
-renderer.domElement.addEventListener('pointerdown', (e) => {
-  if (e.button !== 0) return;
-  setNdc(e); ray.setFromCamera(ndc, camera);
-  const hit = ray.intersectObjects(pickable)[0];
-  if (!hit) return;
-  const body = hit.object.userData.body;
-  anchor.position.set(hit.point.x, hit.point.y, hit.point.z);
-  world.addBody(anchor);
-  const local = body.pointToLocalFrame(anchor.position);
-  grab = new CANNON.PointToPointConstraint(body, local, anchor, new CANNON.Vec3(), 400);
-  world.addConstraint(grab);
-  plane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()), hit.point);
-  body.wakeUp();
-});
-addEventListener('pointermove', (e) => {
-  if (!grab) return;
-  setNdc(e); ray.setFromCamera(ndc, camera);
-  const p = ray.ray.intersectPlane(plane, new THREE.Vector3());
-  if (p) anchor.position.set(p.x, Math.max(p.y, 0.1), p.z);
-});
-addEventListener('pointerup', () => {
-  if (!grab) return;
-  world.removeConstraint(grab); world.removeBody(anchor); grab = null;
-});
+setupDrag({ renderer, scene, camera, controls, getPickables: () => pickable, getWorld: () => world });
 
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
 });
 
-let last = performance.now();
+let frames = 0, fpsT = performance.now();
 renderer.setAnimationLoop((t) => {
-  const dt = Math.min((t - last) / 1000, 0.05); last = t;
-  stepWorld(world);
+  stepWorld(world, slowmo ? 1 / 240 : 1 / 60);
   if (humans.some(isLost)) reset();
   for (const h of humans) for (const m of Object.values(h.meshes)) {
     m.position.copy(m.userData.body.position); m.quaternion.copy(m.userData.body.quaternion);
   }
   controls.update();
   renderer.render(scene, camera);
+  frames++;
+  if (t - fpsT > 500) {
+    $('stat-fps').textContent = Math.round((frames * 1000) / (t - fpsT));
+    $('stat-humans').textContent = humans.length;
+    frames = 0; fpsT = t;
+  }
 });
