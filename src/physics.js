@@ -36,22 +36,48 @@ export function createWorld() {
   world.defaultContactMaterial.friction = 0.6;
   world.defaultContactMaterial.restitution = 0.05;
   world.solver.iterations = 20;
+  // cannon's O(n^2) collision matrix is only used for 'collide' events (unused here) but is reset every substep.
+  const noMatrix = { get: () => true, set() {}, reset() {}, setNumObjects() {} };
+  world.collisionMatrix = noMatrix;
+  world.collisionMatrixPrevious = noMatrix;
   // 2 m thick box (top at y=0) instead of a plane so fast bodies still hit volume
   const ground = new CANNON.Body({ mass: 0, shape: new CANNON.Box(new CANNON.Vec3(100, 1, 100)), position: new CANNON.Vec3(0, -1, 0) });
   world.addBody(ground);
   return world;
 }
 
-const SUBSTEPS = 8, MAX_V = 30, MAX_W = 30;
+const MAX_V = 30, MAX_W = 30;
+// Quality tiers by awake-body count: [max awake bodies, substeps, solver iterations].
+// Sleeping ragdolls are nearly free, so only a crowd of active ones needs the cheaper settings.
+const TIERS = [[60, 8, 20], [200, 4, 12], [Infinity, 2, 8]];
+
+export const HUMAN_RADIUS = 1.1;
+export const humanCenter = (h, out) => {
+  const p = h.bodies.pelvis.position;
+  out.x = p.x; out.y = p.y; out.z = p.z;
+  return out;
+};
 // Fixed substeps per 1/60 frame, clamping speeds so grabs/blasts can't launch bodies into orbit.
 export function stepWorld(world, dt = 1 / 60) {
-  for (let i = 0; i < SUBSTEPS; i++) {
-    world.step(dt / SUBSTEPS, dt / SUBSTEPS, 1);
-    for (const b of world.bodies) {
-      if (b.mass === 0 || b.type === CANNON.Body.KINEMATIC) continue;
-      if (b.velocity.length() > MAX_V) b.velocity.scale(MAX_V / b.velocity.length(), b.velocity);
-      if (b.angularVelocity.length() > MAX_W) b.angularVelocity.scale(MAX_W / b.angularVelocity.length(), b.angularVelocity);
+  const SLEEPING = CANNON.Body.SLEEPING;
+  let awake = 0;
+  for (const b of world.bodies) if (b.mass !== 0 && b.sleepState !== SLEEPING) awake++;
+  const [, substeps, iterations] = TIERS.find(([max]) => awake <= max);
+  world.solver.iterations = iterations;
+  // Joints between two sleeping bodies cost solver time for nothing, so leave them out of the step.
+  const all = world.constraints;
+  world.constraints = all.filter((c) => c.bodyA.sleepState !== SLEEPING || c.bodyB.sleepState !== SLEEPING);
+  try {
+    for (let i = 0; i < substeps; i++) {
+      world.step(dt / substeps, dt / substeps, 1);
+      for (const b of world.bodies) {
+        if (b.mass === 0 || b.type === CANNON.Body.KINEMATIC || b.sleepState === SLEEPING) continue;
+        if (b.velocity.length() > MAX_V) b.velocity.scale(MAX_V / b.velocity.length(), b.velocity);
+        if (b.angularVelocity.length() > MAX_W) b.angularVelocity.scale(MAX_W / b.angularVelocity.length(), b.angularVelocity);
+      }
     }
+  } finally {
+    world.constraints = all;
   }
 }
 
@@ -65,7 +91,7 @@ export function spawnHuman(world, at = [0, 0, 0]) {
       mass: 8 * he[0] * he[1] * he[2] * 40, shape,
       position: new CANNON.Vec3(p[0] + at[0], p[1] + at[1], p[2] + at[2]),
       linearDamping: 0.05, angularDamping: name.startsWith('shin') ? 0.9 : 0.3,
-      allowSleep: true, sleepSpeedLimit: 0.3, sleepTimeLimit: 0.5,
+      allowSleep: true, sleepSpeedLimit: name.startsWith('foreArm') || name.startsWith('shin') ? 0.8 : 0.3, sleepTimeLimit: 0.5,
     });
     world.addBody(b);
     bodies[name] = b;
