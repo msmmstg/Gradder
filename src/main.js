@@ -7,6 +7,7 @@ import { createFrustumCuller } from './frustum.js';
 import { createOcclusion } from './occlusion.js';
 import { pbrMaterial } from './textures.js';
 import { setupDrag } from './drag.js';
+import { loadRust, rust, rustVisible } from './rust.js';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(innerWidth, innerHeight);
@@ -103,7 +104,30 @@ const center = new THREE.Vector3();
 let frames = 0, fpsT = performance.now(), shown = 0;
 
 // Nearest-first so every occluder is written before the humans behind it are tested.
+loadRust();
+
+function cullRust() {
+  const order = humans.map((h) => ({ h, d: center.copy(h.bodies.pelvis.position).distanceToSquared(camera.position) }))
+    .sort((a, b) => a.d - b.d);
+  const spheres = new Float32Array(order.length * 4);
+  order.forEach(({ h }, i) => {
+    const p = h.bodies.pelvis.position;
+    spheres.set([p.x, p.y, p.z, HUMAN_RADIUS], i * 4);
+  });
+  const vis = rustVisible(camera, spheres, OCCLUDER_RADIUS);
+  shown = 0;
+  order.forEach(({ h }, i) => {
+    const visible = vis[i] === 1;
+    if (visible) shown++;
+    for (const m of Object.values(h.meshes)) {
+      m.visible = visible;
+      if (visible) { m.position.copy(m.userData.body.position); m.quaternion.copy(m.userData.body.quaternion); }
+    }
+  });
+}
+
 function cull() {
+  if (rust()) return cullRust();
   culler.update();
   occlusion.begin(camera);
   const order = humans.map((h) => ({ h, d: center.copy(h.bodies.pelvis.position).distanceToSquared(camera.position) }))
