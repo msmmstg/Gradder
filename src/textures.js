@@ -30,7 +30,7 @@ function tex(data, n, srgb) {
 export function pbrMaterial({ color, roughness = [0.4, 0.9], bump = 2, scale = 8, seed = 1, repeat = 1, metalness = 0 }) {
   const n = 256, h = noiseField(n, scale, seed);
   const alb = new Uint8Array(n * n * 4), nrm = new Uint8Array(n * n * 4), rgh = new Uint8Array(n * n * 4);
-  const c = new THREE.Color(color);
+  const c = new THREE.Color(color).convertLinearToSRGB(); // map is tagged sRGB, Color is linear
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
     const i = y * n + x, o = i * 4, v = 0.75 + 0.25 * h[i];
     alb.set([c.r * v * 255, c.g * v * 255, c.b * v * 255, 255], o);
