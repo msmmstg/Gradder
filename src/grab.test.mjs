@@ -72,3 +72,17 @@ const settled = () => {
   check(h);
 }
 console.log('grab tests passed');
+
+// grabbing one part of a fully asleep ragdoll wakes the whole thing and lifts it
+{
+  const w = createWorld(), h = spawnHuman(w, [0, 1, 0]);
+  for (let i = 0; i < 60 * 10; i++) stepWorld(w);
+  assert.ok(Object.values(h.bodies).every((b) => b.sleepState === 2), 'ragdoll should be asleep');
+  const t = h.bodies.torso, y0 = t.position.y;
+  const g = createGrab(w, t, t.position.clone());
+  g.move(t.position.x, y0 + 1.5, t.position.z);
+  for (let i = 0; i < 60; i++) stepWorld(w);
+  assert.ok(t.position.y > y0 + 0.5, `sleeping ragdoll pinned (${t.position.y - y0})`);
+  g.release();
+}
+console.log('sleeping grab ok');

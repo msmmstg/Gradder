@@ -16,9 +16,14 @@ export function createGrab(world, body, worldPoint) {
   const constraint = new CANNON.PointToPointConstraint(body, local, anchor, new CANNON.Vec3(), force);
   world.addConstraint(constraint);
 
-  const couldSleep = body.allowSleep;
-  body.allowSleep = false;
-  body.wakeUp();
+  // Sleeping joint neighbours would pin the held part, so keep the whole connected ragdoll awake.
+  const group = new Set([body]);
+  for (const b of group) for (const c of world.constraints) {
+    if (c.bodyA === b) group.add(c.bodyB); else if (c.bodyB === b) group.add(c.bodyA);
+  }
+  group.delete(anchor);
+  const couldSleep = new Map([...group].map((b) => [b, b.allowSleep]));
+  for (const b of group) { b.allowSleep = false; b.wakeUp(); }
   const target = anchor.position.clone();
   const origin = anchor.position.clone();
   let released = false;
@@ -44,7 +49,7 @@ export function createGrab(world, body, worldPoint) {
       if (released) return;
       released = true;
       world.removeEventListener('preStep', ease);
-      body.allowSleep = couldSleep;
+      for (const [b, s] of couldSleep) b.allowSleep = s;
       world.removeConstraint(constraint);
       world.removeBody(anchor);
     },
