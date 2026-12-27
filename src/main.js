@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { createWorld, spawnHuman, stepWorld, isLost } from './physics.js';
+import { createWorld, spawnHuman, stepWorld, isLost, HUMAN_RADIUS } from './physics.js';
 import { buildHumanMeshes } from './human.js';
+import { createFrustumCuller } from './frustum.js';
+import { createOcclusion } from './occlusion.js';
 import { pbrMaterial } from './textures.js';
 import { setupDrag } from './drag.js';
 
@@ -47,13 +49,21 @@ function reset() {
   humans = [];
   spawn();
 }
-const MAX_HUMANS = 8; // a bigger pile costs 50+ ms per frame
+// Grid placement keeps unlimited spawns from landing on top of each other.
 function spawn() {
-  if (humans.length >= MAX_HUMANS) return;
-  const h = spawnHuman(world, [(Math.random() - 0.5) * 3, 1 + humans.length * 0.5, (Math.random() - 0.5) * 3]);
+  const n = humans.length, cols = Math.ceil(Math.sqrt(n + 1));
+  const x = ((n % cols) - (cols - 1) / 2) * 2, z = (Math.floor(n / cols) - (cols - 1) / 2) * 2;
+  const h = spawnHuman(world, [x + (Math.random() - 0.5) * 0.3, 1 + Math.random() * 0.5, z + (Math.random() - 0.5) * 0.3]);
   h.meshes = buildHumanMeshes();
-  for (const [n, m] of Object.entries(h.meshes)) { m.userData.body = h.bodies[n]; scene.add(m); pickable.push(m); }
+  for (const [name, m] of Object.entries(h.meshes)) { m.userData.body = h.bodies[name]; scene.add(m); pickable.push(m); }
   humans.push(h);
+}
+function removeHuman(h) {
+  drag?.release();
+  for (const b of Object.values(h.bodies)) world.removeBody(b);
+  for (const j of h.joints) world.removeConstraint(j);
+  for (const m of Object.values(h.meshes)) { scene.remove(m); pickable.splice(pickable.indexOf(m), 1); }
+  humans.splice(humans.indexOf(h), 1);
 }
 
 const $ = (id) => document.getElementById(id);
@@ -69,32 +79,54 @@ function blast() {
 }
 addEventListener('keydown', (e) => {
   if (e.target.closest?.('input,button')) return;
-  ({ s: spawn, b: blast, r: reset })[e.key.toLowerCase()]?.();
+  if (e.key === 'S') for (let i = 0; i < 10; i++) spawn();
+  else ({ s: spawn, b: blast, r: reset })[e.key.toLowerCase()]?.();
 });
 $('gravity').oninput = (e) => { gravity = +e.target.value; world.gravity.y = gravity; };
 $('slowmo').onchange = (e) => { slowmo = e.target.checked; };
 reset();
 
-drag = setupDrag({ renderer, scene, camera, controls, getPickables: () => pickable, getWorld: () => world });
+drag = setupDrag({ renderer, scene, camera, controls, getPickables: () => pickable.filter((m) => m.visible), getWorld: () => world });
 
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
 });
 
-let frames = 0, fpsT = performance.now();
+const culler = createFrustumCuller(camera), occlusion = createOcclusion();
+const OCCLUDER_RADIUS = 0.4; // solid core of a human; below HUMAN_RADIUS so we never over-occlude
+const center = new THREE.Vector3();
+let frames = 0, fpsT = performance.now(), shown = 0;
+
+// Nearest-first so every occluder is written before the humans behind it are tested.
+function cull() {
+  culler.update();
+  occlusion.begin(camera);
+  const order = humans.map((h) => ({ h, d: center.copy(h.bodies.pelvis.position).distanceToSquared(camera.position) }))
+    .sort((a, b) => a.d - b.d);
+  shown = 0;
+  for (const { h } of order) {
+    center.copy(h.bodies.pelvis.position);
+    const visible = culler.isVisible(center, HUMAN_RADIUS) && !occlusion.isOccluded(center, HUMAN_RADIUS);
+    if (visible) { occlusion.addOccluder(center, OCCLUDER_RADIUS); shown++; }
+    for (const m of Object.values(h.meshes)) {
+      m.visible = visible;
+      if (visible) { m.position.copy(m.userData.body.position); m.quaternion.copy(m.userData.body.quaternion); }
+    }
+  }
+}
+
 renderer.setAnimationLoop((t) => {
   stepWorld(world, slowmo ? 1 / 240 : 1 / 60);
-  if (humans.some(isLost)) reset();
-  for (const h of humans) for (const m of Object.values(h.meshes)) {
-    m.position.copy(m.userData.body.position); m.quaternion.copy(m.userData.body.quaternion);
-  }
+  for (const h of humans.filter(isLost)) removeHuman(h);
+  if (!humans.length) spawn();
   controls.update();
+  cull();
   renderer.render(scene, camera);
   frames++;
   if (t - fpsT > 500) {
     $('stat-fps').textContent = Math.round((frames * 1000) / (t - fpsT));
-    $('stat-humans').textContent = humans.length;
+    $('stat-humans').textContent = humans.length === shown ? humans.length : `${shown}/${humans.length}`;
     frames = 0; fpsT = t;
   }
 });
